@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Daňový Guru 2025 - Inteligentní daňový asistent</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    
+    <!-- jsPDF for Invoice Generation -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f8fafc; }
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 400px; /* Constrained width */
+            height: 300px;
+            max-height: 300px;
+            margin: 0 auto;
+        }
+        /* Custom Scrollbar for tables */
+        .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #f1f1f1; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        .card-hover { transition: transform 0.2s, box-shadow 0.2s; }
+        .card-hover:hover { transform: translateY(-2px); box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1); }
+    </style>
+    
+    <!-- Chosen Palette: Slate (Neutral Background) with Blue (Primary) and Emerald (Success) accents. Warm inputs. -->
+    <!-- Application Structure Plan: 
+         1. Dashboard Header: Global KPIs (Turnover, Est. Net Profit, VAT Status).
+         2. Main Grid Layout:
+            - Left Column (Inputs): Tabs for Invoices (Income) and Expenses. Quick entry forms.
+            - Middle Column (Configuration): Personal deductions (Children, Mortgage) and Tax Settings.
+            - Right Column (The Brain): Real-time comparison of tax regimes (Real vs. Flat Rate vs. Flat Tax).
+         3. Visualizations: Embedded within the 'Brain' section to show where money goes.
+         4. Footer: Data management (Save/Reset).
+         Rationale: Moves away from linear tabs to a 'Cockpit' view where changing an input immediately updates the result. -->
+    <!-- Visualization & Content Choices: 
+         - VAT Limit: Progress Bar (Goal: Inform/Warn) -> Simple HTML/CSS width manipulation.
+         - Tax Distribution: Doughnut Chart (Goal: Inform/Proportion) -> Chart.js -> Shows Profit vs. Tax vs. Expense.
+         - Regime Comparison: Cards with conditional highlighting (Goal: Compare/Decide) -> DOM manipulation.
+         - Invoice List: Table with Action Buttons (Goal: Manage) -> PDF generation on click.
+         - CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+</head>
+<body class="text-slate-800">
+
+    <!-- Navigation / Header -->
+    <nav class="bg-white border-b border-slate-200 sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-16">
+                <div class="flex items-center gap-3">
+                    <div class="bg-blue-600 text-white p-2 rounded-lg">
+                        <i class="fa-solid fa-scale-balanced text-xl"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-xl font-bold text-slate-900 tracking-tight">Daňový Guru 2026</h1>
+                        <p class="text-xs text-slate-500">Inteligentní optimalizace pro OSVČ</p>
+                    </div>
+                </div>
+                <div class="flex items-center gap-4">
+                    <div class="text-right hidden sm:block">
+                        <p class="text-xs text-slate-500 uppercase font-semibold">Aktuální režim</p>
+                        <p class="text-sm font-bold text-blue-600" id="best-regime-label">Načítám...</p>
+                    </div>
+                    <button onclick="app.resetData()" class="text-slate-400 hover:text-red-500 transition-colors" title="Resetovat data">
+                        <i class="fa-solid fa-trash"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        
+        <!-- KPI Dashboard -->
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+            <!-- Turnover -->
+            <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 relative overflow-hidden">
+                <div class="absolute right-0 top-0 h-full w-1 bg-blue-500"></div>
+                <p class="text-sm font-medium text-slate-500">Celkový obrat (Příjmy)</p>
+                <h3 class="text-2xl font-bold text-slate-900 mt-2" id="kpi-turnover">0 Kč</h3>
+                <div class="mt-4">
+                    <div class="flex justify-between text-xs mb-1">
+                        <span>Limit DPH (2 mil.)</span>
+                        <span id="vat-percent">0%</span>
+                    </div>
+                    <div class="w-full bg-slate-100 rounded-full h-2">
+                        <div id="vat-progress" class="bg-blue-500 h-2 rounded-full transition-all duration-500" style="width: 0%"></div>
+                    </div>
+                    <p id="vat-warning" class="text-xs text-amber-600 mt-1 font-semibold hidden"><i class="fa-solid fa-triangle-exclamation"></i> Pozor na limit DPH!</p>
+                </div>
+            </div>
+
+            <!-- Expenses -->
+            <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 relative overflow-hidden">
+                <div class="absolute right-0 top-0 h-full w-1 bg-red-400"></div>
+                <p class="text-sm font-medium text-slate-500">Reálné výdaje</p>
+                <h3 class="text-2xl font-bold text-slate-900 mt-2" id="kpi-expenses">0 Kč</h3>
+                <p class="text-xs text-slate-400 mt-2">Uplatnitelné doklady</p>
+            </div>
+
+            <!-- Tax Burden -->
+            <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 relative overflow-hidden">
+                <div class="absolute right-0 top-0 h-full w-1 bg-amber-400"></div>
+                <p class="text-sm font-medium text-slate-500">Odvody státu (Nejlepší)</p>
+                <h3 class="text-2xl font-bold text-slate-900 mt-2" id="kpi-taxes">0 Kč</h3>
+                <p class="text-xs text-slate-400 mt-2">Daň + SP + ZP</p>
+            </div>
+
+            <!-- Net Profit -->
+            <div class="bg-white rounded-xl p-6 shadow-sm border border-slate-100 relative overflow-hidden bg-emerald-50 border-emerald-100">
+                <div class="absolute right-0 top-0 h-full w-1 bg-emerald-500"></div>
+                <p class="text-sm font-medium text-emerald-700">Čistý zisk (Do kapsy)</p>
+                <h3 class="text-2xl font-bold text-emerald-900 mt-2" id="kpi-profit">0 Kč</h3>
+                <p class="text-xs text-emerald-600 mt-2">Po zaplacení všech odvodů</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            
+            <!-- LEFT COLUMN: Inputs (Invoices & Expenses) -->
+            <div class="lg:col-span-5 space-y-6">
+                
+                <!-- Input Tabs -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div class="flex border-b border-slate-200">
+                        <button onclick="app.switchTab('invoices')" id="tab-btn-invoices" class="flex-1 py-4 text-sm font-medium text-blue-600 border-b-2 border-blue-600 bg-blue-50 transition-colors">
+                            <i class="fa-solid fa-file-invoice mr-2"></i> Příjmy (Faktury)
+                        </button>
+                        <button onclick="app.switchTab('expenses')" id="tab-btn-expenses" class="flex-1 py-4 text-sm font-medium text-slate-500 hover:text-slate-700 transition-colors">
+                            <i class="fa-solid fa-receipt mr-2"></i> Výdaje (Náklady)
+                        </button>
+                    </div>
+
+                    <!-- Invoices Section -->
+                    <div id="panel-invoices" class="p-6">
+                        <p class="text-sm text-slate-600 mb-4">Zadejte své vydané faktury pro výpočet obratu a daní.</p>
+                        
+                        <form id="invoice-form" class="space-y-4 mb-6 bg-slate-50 p-4 rounded-lg border border-slate-200">
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-500 mb-1">Klient</label>
+                                    <input type="text" id="inv-client" placeholder="Název firmy" class="w-full rounded-md border-slate-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-500 mb-1">Částka (Kč)</label>
+                                    <input type="number" id="inv-amount" placeholder="0" class="w-full rounded-md border-slate-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-500 mb-1">Popis služby</label>
+                                <input type="text" id="inv-desc" placeholder="Konzultace, Vývoj..." class="w-full rounded-md border-slate-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border">
+                            </div>
+                            <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-md transition-colors flex justify-center items-center gap-2">
+                                <i class="fa-solid fa-plus"></i> Přidat fakturu
+                            </button>
+                        </form>
+
+                        <div class="border-t border-slate-100 pt-4">
+                            <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Seznam faktur</h4>
+                            <div class="max-h-64 overflow-y-auto custom-scroll space-y-2" id="invoice-list">
+                                <!-- JS Injected Items -->
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Expenses Section -->
+                    <div id="panel-expenses" class="p-6 hidden">
+                        <p class="text-sm text-slate-600 mb-4">Evidujte náklady pro porovnání s paušálem.</p>
+                        
+                        <form id="expense-form" class="space-y-4 mb-6 bg-slate-50 p-4 rounded-lg border border-slate-200">
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-500 mb-1">Popis nákladu</label>
+                                    <input type="text" id="exp-desc" placeholder="Hardware, Pronájem..." class="w-full rounded-md border-slate-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border">
+                                </div>
+                                <div>
+                                    <label class="block text-xs font-semibold text-slate-500 mb-1">Částka (Kč)</label>
+                                    <input type="number" id="exp-amount" placeholder="0" class="w-full rounded-md border-slate-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border">
+                                </div>
+                            </div>
+                            <button type="submit" class="w-full bg-slate-700 hover:bg-slate-800 text-white font-medium py-2 px-4 rounded-md transition-colors flex justify-center items-center gap-2">
+                                <i class="fa-solid fa-plus"></i> Přidat náklad
+                            </button>
+                        </form>
+
+                        <div class="border-t border-slate-100 pt-4">
+                            <h4 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3">Seznam výdajů</h4>
+                            <div class="max-h-64 overflow-y-auto custom-scroll space-y-2" id="expense-list">
+                                <!-- JS Injected Items -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Personal Info Card -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                    <h3 class="text-lg font-semibold text-slate-800 mb-4 flex items-center">
+                        <i class="fa-solid fa-id-card text-blue-500 mr-2"></i> Moje údaje (pro faktury)
+                    </h3>
+                    <div class="grid grid-cols-1 gap-4">
+                        <input type="text" id="user-name" placeholder="Jméno Příjmení" class="w-full border-slate-200 rounded-md text-sm px-3 py-2 border">
+                        <div class="grid grid-cols-2 gap-4">
+                            <input type="text" id="user-ico" placeholder="IČO" class="w-full border-slate-200 rounded-md text-sm px-3 py-2 border">
+                            <input type="text" id="user-account" placeholder="Číslo účtu" class="w-full border-slate-200 rounded-md text-sm px-3 py-2 border">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT COLUMN: Analysis & Configuration -->
+            <div class="lg:col-span-7 space-y-6">
+                
+                <!-- Optimization Results (The Brain) -->
+                <div class="bg-white rounded-xl shadow-lg border border-slate-200 overflow-hidden">
+                    <div class="p-6 bg-slate-900 text-white">
+                        <h2 class="text-lg font-bold flex items-center">
+                            <i class="fa-solid fa-brain text-purple-400 mr-2"></i> Daňový Optimalizátor
+                        </h2>
+                        <p class="text-slate-400 text-sm mt-1">Automatické porovnání režimů na základě zadaných dat.</p>
+                    </div>
+                    
+                    <div class="p-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <!-- Option 1: 60% Pausal -->
+                        <div id="card-pausal" class="border border-slate-200 rounded-lg p-4 text-center card-hover opacity-50">
+                            <div class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-2">Paušál 60%</div>
+                            <div class="text-xl font-bold text-slate-800 mb-1" id="res-pausal-tax">0 Kč</div>
+                            <div class="text-xs text-slate-400">Celkové odvody</div>
+                        </div>
+                        
+                        <!-- Option 2: Real Expenses -->
+                        <div id="card-real" class="border border-slate-200 rounded-lg p-4 text-center card-hover opacity-50">
+                            <div class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-2">Reálné výdaje</div>
+                            <div class="text-xl font-bold text-slate-800 mb-1" id="res-real-tax">0 Kč</div>
+                            <div class="text-xs text-slate-400">Celkové odvody</div>
+                        </div>
+
+                        <!-- Option 3: Flat Tax -->
+                        <div id="card-flattax" class="border border-slate-200 rounded-lg p-4 text-center card-hover opacity-50">
+                            <div class="text-xs text-slate-500 uppercase font-bold tracking-wider mb-2">Paušální daň</div>
+                            <div class="text-xl font-bold text-slate-800 mb-1" id="res-flattax-tax">0 Kč</div>
+                            <div class="text-xs text-slate-400">Fixní měsíční platba</div>
+                        </div>
+                    </div>
+
+                    <div class="px-6 pb-6">
+                        <div class="bg-blue-50 border border-blue-100 rounded-lg p-4 flex items-start gap-3">
+                            <i class="fa-solid fa-trophy text-blue-600 mt-1"></i>
+                            <div>
+                                <h4 class="font-bold text-blue-900 text-sm">Doporučení</h4>
+                                <p class="text-blue-800 text-sm mt-1" id="recommendation-text">Zatím nemám dostatek dat.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Settings & Deductions -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                    <h3 class="text-lg font-semibold text-slate-800 mb-6 border-b border-slate-100 pb-2">
+                        <i class="fa-solid fa-sliders text-slate-500 mr-2"></i> Nastavení a Slevy
+                    </h3>
+                    
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                        <!-- Column 1: Basic Config -->
+                        <div class="space-y-5">
+                            <div>
+                                <label class="flex items-center justify-between text-sm font-medium text-slate-700 mb-2">
+                                    <span>Typ činnosti</span>
+                                    <span class="text-xs text-slate-400 bg-slate-100 px-2 py-0.5 rounded">Ovlivňuje min. odvody</span>
+                                </label>
+                                <div class="flex bg-slate-100 p-1 rounded-lg">
+                                    <button onclick="app.setMainActivity(true)" id="btn-main" class="flex-1 py-1.5 text-xs font-medium rounded-md shadow bg-white text-blue-600 transition-all">Hlavní</button>
+                                    <button onclick="app.setMainActivity(false)" id="btn-side" class="flex-1 py-1.5 text-xs font-medium rounded-md text-slate-500 hover:text-slate-700 transition-all">Vedlejší</button>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label class="block text-sm font-medium text-slate-700 mb-2">Počet dětí</label>
+                                <input type="range" id="input-children" min="0" max="5" value="0" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer">
+                                <div class="flex justify-between text-xs text-slate-500 mt-1">
+                                    <span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5+</span>
+                                </div>
+                                <div class="text-center font-bold text-blue-600 mt-1"><span id="val-children">0</span> dětí</div>
+                            </div>
+
+                            <div class="flex items-center justify-between p-3 border border-slate-200 rounded-lg">
+                                <div class="text-sm">
+                                    <div class="font-medium">Sleva na manžela/ku</div>
+                                    <div class="text-xs text-slate-400">Příjem do 68k/rok</div>
+                                </div>
+                                <input type="checkbox" id="check-spouse" class="w-5 h-5 text-blue-600 rounded focus:ring-blue-500 border-gray-300">
+                            </div>
+
+                            <div id="spouse-child-container" class="flex items-center justify-between p-3 border border-slate-200 rounded-lg hidden ml-4 bg-slate-50">
+                                <div class="text-sm">
+                                    <div class="font-medium">ZTP/P dítě</div>
+                                    <div class="text-xs text-slate-400">Dvojnásobná sleva</div>
+                                </div>
+                                <input type="checkbox" id="check-spouse-ztp" class="w-5 h-5 text-blue-600 rounded focus:ring-blue-500 border-gray-300">
+                            </div>
+                        </div>
+
+                        <!-- Column 2: Specific Deductions -->
+                        <div class="space-y-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-500 mb-1">Úroky z hypotéky</label>
+                                <div class="relative">
+                                    <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400"><i class="fa-solid fa-house"></i></span>
+                                    <input type="number" id="deduct-mortgage" class="pl-10 w-full rounded-md border-slate-200 border px-3 py-2 text-sm shadow-sm" placeholder="0">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-500 mb-1">Penzijní připojištění</label>
+                                <div class="relative">
+                                    <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400"><i class="fa-solid fa-piggy-bank"></i></span>
+                                    <input type="number" id="deduct-pension" class="pl-10 w-full rounded-md border-slate-200 border px-3 py-2 text-sm shadow-sm" placeholder="0">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-500 mb-1">Dary a Charita</label>
+                                <div class="relative">
+                                    <span class="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400"><i class="fa-solid fa-hand-holding-heart"></i></span>
+                                    <input type="number" id="deduct-gifts" class="pl-10 w-full rounded-md border-slate-200 border px-3 py-2 text-sm shadow-sm" placeholder="0">
+                                </div>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-500 mb-1">Invalidita</label>
+                                <select id="select-disability" class="w-full rounded-md border-slate-200 border px-3 py-2 text-sm shadow-sm bg-white">
+                                    <option value="none">Žádná</option>
+                                    <option value="deg12">1. nebo 2. stupeň</option>
+                                    <option value="deg3">3. stupeň</option>
+                                    <option value="ztp">ZTP/P</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Visualizations -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+                    <h3 class="text-lg font-semibold text-slate-800 mb-4">Kam mizí peníze? (Analýza nejlepší varianty)</h3>
+                    <div class="chart-container">
+                        <canvas id="profitChart"></canvas>
+                    </div>
+                    <div class="text-center mt-4 text-xs text-slate-400">
+                        Graf zobrazuje rozložení příjmů v nejvýhodnějším daňovém scénáři.
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- JavaScript Logic -->
+    <script>
+        // --- 1. CONSTANTS (2025/2026) ---
+        const CONST = {
+            ROK: 2025,
+            SLEVA_POPLATNIK: 30840,
+            SLEVA_MANZEL: 24840,
+            SLEVA_DITE_1: 15204, SLEVA_DITE_2: 22320, SLEVA_DITE_3: 27840,
+            SLEVA_INVALIDITA_1_2: 2520, SLEVA_INVALIDITA_3: 5040, SLEVA_ZTP_P: 16140,
+            MIN_SOC_HLAVNI: 4759 * 12, MIN_ZDRAV_HLAVNI: 3161 * 12,
+            PASMO_1_PAUSAL_DAN: 8716, PASMO_2_PAUSAL_DAN: 16745, PASMO_3_PAUSAL_DAN: 27139,
+            LIMIT_DPH: 2000000, 
+            LIMIT_23_PROCENT: 1582812, 
+            STROJ_SOC_POJ: 2110416,
+            PAUSAL_LIMIT_ABS: 2000000 // Absolutni strop prijmu pro pausalni vydaje (pro 60%) - uplatni se max z 2M
+        };
+
+        // --- 2. STATE MANAGEMENT & LOGIC ---
+        class TaxApp {
+            constructor() {
+                this.data = this.loadData();
+                this.charts = {};
+                this.initUI();
+                this.updateCalculations();
+            }
+
+            // Defaults
+            getDefaults() {
+                return {
+                    invoices: [],
+                    expenses: [],
+                    config: {
+                        isMainActivity: true,
+                        children: 0,
+                        hasSpouse: false,
+                        spouseZtp: false,
+                        mortgage: 0,
+                        pension: 0,
+                        gifts: 0,
+                        disability: 'none'
+                    },
+                    profile: {
+                        name: "", ico: "", account: ""
+                    }
+                };
+            }
+
+            // Storage
+            loadData() {
+                const stored = localStorage.getItem('guru_tax_data_v2');
+                return stored ? { ...this.getDefaults(), ...JSON.parse(stored) } : this.getDefaults();
+            }
+
+            saveData() {
+                localStorage.setItem('guru_tax_data_v2', JSON.stringify(this.data));
+                this.updateCalculations();
+            }
+
+            resetData() {
+                if(confirm("Opravdu chcete smazat všechna data?")) {
+                    this.data = this.getDefaults();
+                    this.saveData();
+                    this.renderLists();
+                    this.updateUIInputs();
+                }
+            }
+
+            // --- CALCULATOR CORE ---
+            calculateScenario(income, expenses, isFlatTax = false, flatTaxBand = 1) {
+                // A. FLAT TAX (Paušální daň)
+                if (isFlatTax) {
+                    const payment = CONST[`PASMO_${flatTaxBand}_PAUSAL_DAN`] * 12;
+                    return {
+                        type: `Paušální daň (Pásmo ${flatTaxBand})`,
+                        totalTax: payment, // In flat tax, tax+insurance is bundled
+                        profit: income - payment,
+                        social: 0, health: 0, tax: 0, // Virtual zeros for breakdown
+                        isFlatTax: true
+                    };
+                }
+
+                // B. STANDARD (Real or % Expenses)
+                const profit = Math.max(0, income - expenses);
+                
+                // Deductions from base
+                const deductions = this.data.config.mortgage + this.data.config.pension + this.data.config.gifts;
+                const taxBase = Math.max(0, profit - deductions);
+                
+                // Gross Tax
+                let taxGross = 0;
+                if (taxBase > CONST.LIMIT_23_PROCENT) {
+                    taxGross = (CONST.LIMIT_23_PROCENT * 0.15) + ((taxBase - CONST.LIMIT_23_PROCENT) * 0.23);
+                } else {
+                    taxGross = taxBase * 0.15;
+                }
+
+                // Discounts
+                let discounts = CONST.SLEVA_POPLATNIK;
+                if (this.data.config.hasSpouse) {
+                    discounts += CONST.SLEVA_MANZEL * (this.data.config.spouseZtp ? 2 : 1); // Logic check: Code implies standard spouse discount. Added ZTP logic if needed, or simple check.
+                }
+                
+                if (this.data.config.disability === 'deg12') discounts += CONST.SLEVA_INVALIDITA_1_2;
+                if (this.data.config.disability === 'deg3') discounts += CONST.SLEVA_INVALIDITA_3;
+                if (this.data.config.disability === 'ztp') discounts += CONST.SLEVA_ZTP_P;
+
+                const taxAfterDiscounts = Math.max(0, taxGross - discounts);
+
+                // Child Tax Bonus (can go negative = bonus)
+                let childDiscount = 0;
+                const kids = this.data.config.children;
+                if (kids >= 1) childDiscount += CONST.SLEVA_DITE_1;
+                if (kids >= 2) childDiscount += CONST.SLEVA_DITE_2;
+                if (kids >= 3) childDiscount += (kids - 2) * CONST.SLEVA_DITE_3;
+
+                // Logic: Tax cannot be less than 0, unless it's child bonus.
+                // Standard tax calculation result (can be negative implies bonus paid out, but usually capped for OSVC unless specific conditions. Assuming simplify: Tax is result).
+                // Actually, tax bonus is only up to a limit and only if income > 6x min wage. Assuming eligible.
+                
+                let finalTax = taxAfterDiscounts - childDiscount;
+                // Note: If finalTax < 0, it's a bonus.
+                
+                // Insurance
+                // Assessment base = 55% of Profit
+                const assessmentBase = Math.min(profit * 0.55, CONST.STROJ_SOC_POJ);
+                
+                let social = 0;
+                let health = 0;
+
+                if (this.data.config.isMainActivity) {
+                    social = Math.max(assessmentBase * 0.292, CONST.MIN_SOC_HLAVNI);
+                    health = Math.max(assessmentBase * 0.135, CONST.MIN_ZDRAV_HLAVNI);
+                } else {
+                    // Secondary activity
+                    // Social is paid only if profit > limit ~105k (simplified here as > 0 logic often differs, using simple rule from source)
+                    // Source: soc = (vm * 0.292 if zisk > 105000 else 0)
+                    social = (profit > 105558) ? (assessmentBase * 0.292) : 0; 
+                    health = assessmentBase * 0.135; // No minimum for secondary
+                }
+
+                const totalLevy = finalTax + social + health;
+
+                return {
+                    type: "Standardní",
+                    totalTax: totalLevy,
+                    tax: finalTax,
+                    social: social,
+                    health: health,
+                    profit: income - expenses - totalLevy,
+                    isFlatTax: false
+                };
+            }
+
+            // --- UI HANDLING ---
+            initUI() {
+                // Event Listeners for Config
+                document.getElementById('btn-main').addEventListener('click', () => { this.data.config.isMainActivity = true; this.updateUIInputs(); this.saveData(); });
+                document.getElementById('btn-side').addEventListener('click', () => { this.data.config.isMainActivity = false; this.updateUIInputs(); this.saveData(); });
+                
+                const inputs = ['input-children', 'check-spouse', 'check-spouse-ztp', 'deduct-mortgage', 'deduct-pension', 'deduct-gifts', 'select-disability', 'user-name', 'user-ico', 'user-account'];
+                
+                inputs.forEach(id => {
+                    const el = document.getElementById(id);
+                    el.addEventListener('change', (e) => this.handleInput(id, e));
+                    el.addEventListener('input', (e) => this.handleInput(id, e)); // Realtime
+                });
+
+                // Forms
+                document.getElementById('invoice-form').addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    this.addInvoice();
+                });
+                document.getElementById('expense-form').addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    this.addExpense();
+                });
+
+                this.renderLists();
+                this.updateUIInputs(); // Set initial visual state
+                this.initChart();
+            }
+
+            handleInput(id, e) {
+                const val = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+                
+                switch(id) {
+                    case 'input-children': this.data.config.children = parseInt(val); document.getElementById('val-children').innerText = val; break;
+                    case 'check-spouse': this.data.config.hasSpouse = val; break;
+                    case 'check-spouse-ztp': this.data.config.spouseZtp = val; break;
+                    case 'deduct-mortgage': this.data.config.mortgage = parseFloat(val) || 0; break;
+                    case 'deduct-pension': this.data.config.pension = parseFloat(val) || 0; break;
+                    case 'deduct-gifts': this.data.config.gifts = parseFloat(val) || 0; break;
+                    case 'select-disability': this.data.config.disability = val; break;
+                    case 'user-name': this.data.profile.name = val; break;
+                    case 'user-ico': this.data.profile.ico = val; break;
+                    case 'user-account': this.data.profile.account = val; break;
+                }
+                this.saveData();
+            }
+
+            updateUIInputs() {
+                const c = this.data.config;
+                // Buttons
+                const btnMain = document.getElementById('btn-main');
+                const btnSide = document.getElementById('btn-side');
+                if(c.isMainActivity) {
+                    btnMain.className = "flex-1 py-1.5 text-xs font-medium rounded-md shadow bg-white text-blue-600 transition-all";
+                    btnSide.className = "flex-1 py-1.5 text-xs font-medium rounded-md text-slate-500 hover:text-slate-700 transition-all";
+                } else {
+                    btnSide.className = "flex-1 py-1.5 text-xs font-medium rounded-md shadow bg-white text-blue-600 transition-all";
+                    btnMain.className = "flex-1 py-1.5 text-xs font-medium rounded-md text-slate-500 hover:text-slate-700 transition-all";
+                }
+
+                // Inputs
+                document.getElementById('input-children').value = c.children;
+                document.getElementById('val-children').innerText = c.children;
+                document.getElementById('check-spouse').checked = c.hasSpouse;
+                document.getElementById('check-spouse-ztp').checked = c.spouseZtp;
+                document.getElementById('deduct-mortgage').value = c.mortgage || '';
+                document.getElementById('deduct-pension').value = c.pension || '';
+                document.getElementById('deduct-gifts').value = c.gifts || '';
+                document.getElementById('select-disability').value = c.disability;
+                
+                // Profile
+                document.getElementById('user-name').value = this.data.profile.name;
+                document.getElementById('user-ico').value = this.data.profile.ico;
+                document.getElementById('user-account').value = this.data.profile.account;
+
+                // Visibility
+                document.getElementById('spouse-child-container').classList.toggle('hidden', !c.hasSpouse);
+            }
+
+            // --- LISTS & CRUD ---
+            addInvoice() {
+                const client = document.getElementById('inv-client').value;
+                const amount = parseFloat(document.getElementById('inv-amount').value);
+                const desc = document.getElementById('inv-desc').value;
+                if(!client || !amount) return alert("Vyplňte klienta a částku.");
+
+                this.data.invoices.push({
+                    id: Date.now(),
+                    date: new Date().toISOString().split('T')[0],
+                    client, amount, desc,
+                    number: `2026${String(this.data.invoices.length + 1).padStart(3, '0')}`
+                });
+                
+                document.getElementById('invoice-form').reset();
+                this.renderLists();
+                this.saveData();
+            }
+
+            addExpense() {
+                const desc = document.getElementById('exp-desc').value;
+                const amount = parseFloat(document.getElementById('exp-amount').value);
+                if(!desc || !amount) return alert("Vyplňte popis a částku.");
+
+                this.data.expenses.push({
+                    id: Date.now(),
+                    date: new Date().toISOString().split('T')[0],
+                    desc, amount
+                });
+
+                document.getElementById('expense-form').reset();
+                this.renderLists();
+                this.saveData();
+            }
+
+            deleteItem(type, id) {
+                if(type === 'inv') this.data.invoices = this.data.invoices.filter(i => i.id !== id);
+                if(type === 'exp') this.data.expenses = this.data.expenses.filter(e => e.id !== id);
+                this.renderLists();
+                this.saveData();
+            }
+
+            renderLists() {
+                // Invoices
+                const invList = document.getElementById('invoice-list');
+                invList.innerHTML = this.data.invoices.map(inv => `
+                    <div class="flex justify-between items-center bg-white p-3 rounded border border-slate-100 shadow-sm text-sm">
+                        <div>
+                            <div class="font-bold text-slate-700">${inv.number} | ${inv.client}</div>
+                            <div class="text-xs text-slate-400">${inv.desc}</div>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            <span class="font-bold text-blue-600">${inv.amount.toLocaleString('cs-CZ')} Kč</span>
+                            <button onclick="app.generatePDF(${inv.id})" class="text-slate-400 hover:text-blue-500" title="PDF"><i class="fa-solid fa-file-pdf"></i></button>
+                            <button onclick="app.deleteItem('inv', ${inv.id})" class="text-slate-400 hover:text-red-500" title="Smazat"><i class="fa-solid fa-trash"></i></button>
+                        </div>
+                    </div>
+                `).join('');
+
+                // Expenses
+                const expList = document.getElementById('expense-list');
+                expList.innerHTML = this.data.expenses.map(exp => `
+                    <div class="flex justify-between items-center bg-white p-3 rounded border border-slate-100 shadow-sm text-sm">
+                        <div class="font-medium text-slate-700">${exp.desc}</div>
+                        <div class="flex items-center gap-3">
+                            <span class="font-bold text-slate-600">-${exp.amount.toLocaleString('cs-CZ')} Kč</span>
+                            <button onclick="app.deleteItem('exp', ${exp.id})" class="text-slate-400 hover:text-red-500"><i class="fa-solid fa-trash"></i></button>
+                        </div>
+                    </div>
+                `).join('');
+            }
+
+            // --- PDF GENERATOR ---
+            generatePDF(id) {
+                const inv = this.data.invoices.find(i => i.id === id);
+                if (!inv) return;
+
+                const { jsPDF } = window.jspdf;
+                const doc = new jsPDF();
+                
+                // Header
+                doc.setFontSize(22);
+                doc.setFont("helvetica", "bold");
+                doc.text("FAKTURA - DANOVY DOKLAD", 200, 20, null, null, "right");
+                
+                doc.setFontSize(12);
+                doc.setFont("helvetica", "normal");
+                doc.text(`Cislo: ${inv.number}`, 200, 30, null, null, "right");
+                doc.text(`Datum: ${inv.date}`, 200, 36, null, null, "right");
+                
+                doc.line(10, 45, 200, 45);
+                
+                // Parties
+                doc.setFontSize(10);
+                doc.text("DODAVATEL:", 10, 55);
+                doc.text("ODBERATEL:", 110, 55);
+                
+                doc.setFontSize(12);
+                doc.setFont("helvetica", "bold");
+                doc.text(this.removeDiacritics(this.data.profile.name || "Vase Jmeno"), 10, 62);
+                doc.text(this.removeDiacritics(inv.client), 110, 62);
+                
+                doc.setFontSize(10);
+                doc.setFont("helvetica", "normal");
+                doc.text(`ICO: ${this.data.profile.ico || ""}`, 10, 68);
+                doc.text(`Ucet: ${this.data.profile.account || ""}`, 10, 74);
+                
+                // Items
+                doc.setFillColor(240, 240, 240);
+                doc.rect(10, 90, 190, 10, 'F');
+                doc.text("Polozka", 12, 96);
+                doc.text("Cena", 198, 96, null, null, "right");
+                
+                doc.text(this.removeDiacritics(inv.desc), 12, 110);
+                doc.text(`${inv.amount.toLocaleString('cs-CZ')} CZK`, 198, 110, null, null, "right");
+                
+                // Footer
+                doc.line(10, 120, 200, 120);
+                doc.setFontSize(14);
+                doc.setFont("helvetica", "bold");
+                doc.text(`CELKEM: ${inv.amount.toLocaleString('cs-CZ')} CZK`, 198, 130, null, null, "right");
+
+                doc.save(`faktura_${inv.number}.pdf`);
+            }
+
+            removeDiacritics(str) {
+                return str.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            }
+
+            // --- CORE UPDATER ---
+            updateCalculations() {
+                // 1. Totals
+                const totalIncome = this.data.invoices.reduce((acc, curr) => acc + curr.amount, 0);
+                const totalRealExpenses = this.data.expenses.reduce((acc, curr) => acc + curr.amount, 0);
+
+                // 2. Scenarios
+                
+                // A. Real Expenses
+                const resReal = this.calculateScenario(totalIncome, totalRealExpenses);
+
+                // B. 60% Pausal (Capped at 2M income base => Max expense 1.2M)
+                // If income > 2M, expenses are calculated from 2M only.
+                const incomeForPausal = Math.min(totalIncome, CONST.PAUSAL_LIMIT_ABS); 
+                const pausalExpenses = incomeForPausal * 0.6;
+                const resPausal = this.calculateScenario(totalIncome, pausalExpenses); // Tax base uses full income, expenses are just fixed
+
+                // C. Flat Tax (Paušální daň)
+                // Determine band
+                let band = 1;
+                if (totalIncome > 1500000) band = 3;
+                else if (totalIncome > 1000000) band = 2;
+                
+                // If income > 2M, flat tax is not allowed (technically), but we show it as "N/A" or calc mostly for comparison logic
+                const resFlatTax = this.calculateScenario(totalIncome, 0, true, band);
+                if(totalIncome > 2000000) resFlatTax.totalTax = 9999999; // Disqualify
+
+                // 3. Find Winner
+                const scenarios = [
+                    { ...resReal, id: 'real', label: 'Reálné výdaje' },
+                    { ...resPausal, id: 'pausal', label: 'Paušál 60%' },
+                    { ...resFlatTax, id: 'flattax', label: `Paušální daň (Pásmo ${band})` }
+                ];
+
+                // Filter out invalid flat tax
+                let validScenarios = scenarios;
+                if (totalIncome > 2000000) validScenarios = scenarios.filter(s => s.id !== 'flattax');
+
+                const winner = validScenarios.reduce((prev, curr) => prev.totalTax < curr.totalTax ? prev : curr);
+
+                // 4. Update UI DOM
+                document.getElementById('kpi-turnover').innerText = `${totalIncome.toLocaleString('cs-CZ')} Kč`;
+                document.getElementById('kpi-expenses').innerText = `${totalRealExpenses.toLocaleString('cs-CZ')} Kč`;
+                document.getElementById('kpi-taxes').innerText = `${Math.round(winner.totalTax).toLocaleString('cs-CZ')} Kč`;
+                document.getElementById('kpi-profit').innerText = `${Math.round(winner.profit).toLocaleString('cs-CZ')} Kč`;
+                
+                // VAT Bar
+                const vatPerc = Math.min((totalIncome / CONST.LIMIT_DPH) * 100, 100);
+                document.getElementById('vat-progress').style.width = `${vatPerc}%`;
+                document.getElementById('vat-progress').className = `h-2 rounded-full transition-all duration-500 ${vatPerc > 90 ? 'bg-red-500' : 'bg-blue-500'}`;
+                document.getElementById('vat-percent').innerText = `${Math.round(vatPerc)}%`;
+                document.getElementById('vat-warning').classList.toggle('hidden', totalIncome < 1800000);
+
+                // Comparison Cards
+                document.getElementById('res-pausal-tax').innerText = `${Math.round(resPausal.totalTax).toLocaleString('cs-CZ')} Kč`;
+                document.getElementById('res-real-tax').innerText = `${Math.round(resReal.totalTax).toLocaleString('cs-CZ')} Kč`;
+                
+                if (totalIncome > 2000000) {
+                    document.getElementById('res-flattax-tax').innerText = "Nelze (Obrat > 2M)";
+                    document.getElementById('res-flattax-tax').classList.add('text-red-500');
+                } else {
+                    document.getElementById('res-flattax-tax').innerText = `${Math.round(resFlatTax.totalTax).toLocaleString('cs-CZ')} Kč`;
+                    document.getElementById('res-flattax-tax').classList.remove('text-red-500');
+                }
+
+                // Highlight Winner Card
+                ['pausal', 'real', 'flattax'].forEach(id => {
+                    const el = document.getElementById(`card-${id}`);
+                    el.classList.remove('ring-2', 'ring-blue-500', 'bg-blue-50', 'opacity-100');
+                    el.classList.add('opacity-50');
+                });
+                const winCard = document.getElementById(`card-${winner.id}`);
+                if(winCard) {
+                    winCard.classList.remove('opacity-50');
+                    winCard.classList.add('ring-2', 'ring-blue-500', 'bg-blue-50', 'opacity-100');
+                }
+
+                document.getElementById('best-regime-label').innerText = winner.label;
+                document.getElementById('recommendation-text').innerText = `Na základě vašich dat je nejvýhodnější **${winner.label}**. Ušetříte tím maximum na odvodech.`;
+
+                // Update Chart
+                this.updateChart(winner, totalRealExpenses);
+            }
+
+            switchTab(tab) {
+                if(tab === 'invoices') {
+                    document.getElementById('panel-invoices').classList.remove('hidden');
+                    document.getElementById('panel-expenses').classList.add('hidden');
+                    document.getElementById('tab-btn-invoices').className = "flex-1 py-4 text-sm font-medium text-blue-600 border-b-2 border-blue-600 bg-blue-50 transition-colors";
+                    document.getElementById('tab-btn-expenses').className = "flex-1 py-4 text-sm font-medium text-slate-500 hover:text-slate-700 transition-colors";
+                } else {
+                    document.getElementById('panel-invoices').classList.add('hidden');
+                    document.getElementById('panel-expenses').classList.remove('hidden');
+                    document.getElementById('tab-btn-invoices').className = "flex-1 py-4 text-sm font-medium text-slate-500 hover:text-slate-700 transition-colors";
+                    document.getElementById('tab-btn-expenses').className = "flex-1 py-4 text-sm font-medium text-blue-600 border-b-2 border-blue-600 bg-blue-50 transition-colors";
+                }
+            }
+
+            // --- CHART ---
+            initChart() {
+                const ctx = document.getElementById('profitChart').getContext('2d');
+                this.charts.profit = new Chart(ctx, {
+                    type: 'doughnut',
+                    data: {
+                        labels: ['Čistý zisk', 'Daň + SP + ZP', 'Reálné Výdaje'],
+                        datasets: [{
+                            data: [1, 1, 1],
+                            backgroundColor: ['#10b981', '#f59e0b', '#ef4444'],
+                            borderWidth: 0
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { position: 'bottom' }
+                        }
+                    }
+                });
+            }
+
+            updateChart(winner, realExpenses) {
+                if (!this.charts.profit) return;
+                
+                // If Flat Tax is winner, we don't strictly care about real expenses for TAX calculation, but they exist financially.
+                // Chart logic:
+                // 1. Total Money In (Revenue)
+                // 2. State takes: winner.totalTax
+                // 3. Vendors take: realExpenses (This is always the reality, regardless of tax method!)
+                // 4. You keep: Revenue - Tax - RealExpenses
+                
+                const revenue = this.data.invoices.reduce((acc, curr) => acc + curr.amount, 0);
+                const tax = winner.totalTax;
+                const expenses = realExpenses;
+                const net = Math.max(0, revenue - tax - expenses);
+
+                this.charts.profit.data.datasets[0].data = [net, tax, expenses];
+                this.charts.profit.update();
+            }
+        }
+
+        // Initialize App
+        const app = new TaxApp();
+
+    </script>
+</body>
+</html>
